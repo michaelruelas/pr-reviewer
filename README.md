@@ -1,66 +1,40 @@
 # pr-reviewer
 
-A comprehensive PR review skill for Claude. Reviews code like a pragmatic
-senior engineer — calm, specific, and non-accusatory. Focuses on things that
-matter: correctness, maintainability, coupling, readability, and future change
-risk. Helps the author decide whether to fix something now, defer it, or leave
-it alone.
+A comprehensive PR review skill. Reviews code like a pragmatic senior engineer —
+calm, specific, and non-accusatory. Focuses on things that matter: correctness,
+maintainability, coupling, readability, and future change risk. Helps the author
+decide whether to fix something now, defer it, or leave it alone.
 
 ---
 
-## Installation
+## Installation (One Command)
 
-### Claude (via skill system)
-
+**Via agentskill.sh (all platforms):**
 ```bash
-npx skill add pr-reviewer.skill
+npx @agentskill.sh/cli@latest setup
 ```
+Then in any session: `/learn @michaelruelas/pr-reviewer`
 
-Or build from source:
-
+**Manual install for OpenCode:**
 ```bash
-git clone https://github.com/your-org/pr-reviewer
-cd pr-reviewer
-npx skill build
-npx skill add pr-reviewer.skill
+mkdir -p ~/.config/opencode/skills && \
+git clone https://github.com/michaelruelas/pr-reviewer && \
+cp -r pr-reviewer ~/.config/opencode/skills/pr-reviewer
 ```
-
-### OpenCode
-
-Copy the agent files to your OpenCode agents directory:
-
-```bash
-git clone https://github.com/your-org/pr-reviewer
-cp pr-reviewer/agents/*.md ~/.config/opencode/agents/
-```
+Restart OpenCode and invoke `@pr-reviewer`.
 
 ---
 
 ## Usage
 
-### Claude
+### Claude Code / Cowork
 
-Once installed, Claude triggers the skill automatically when you say things
-like "review this PR", "review my changes", or "can you review this diff."
-
-Provide the PR diff by pasting it directly, giving a file path, or sharing
-a GitHub URL.
+Provide the PR diff by pasting it, giving a file path, or sharing a GitHub URL.
+Say "review this PR" and the skill activates automatically.
 
 ### OpenCode
 
-Invoke the primary orchestrator directly:
-
-```
-@review-pr
-```
-
-Or invoke any sub-agent individually:
-
-```
-@review-code-quality
-@review-error-handling
-@review-readability
-```
+After installing, invoke `@pr-reviewer` in any session.
 
 ---
 
@@ -73,6 +47,20 @@ Or invoke any sub-agent individually:
 - **`audits/error-handling.md`** — error paths, async safety, recovery gaps
 - **`audits/readability.md`** — naming, clarity, signatures, magic values
 - **`audits/solid-principles.md`** — coupling, extensibility, dependency structure
+
+---
+
+## Sub-Agents
+
+The skill runs five specialized sub-agents in parallel:
+
+| Agent | Focus |
+|-------|-------|
+| `review-code-quality` | Complexity, coupling, cohesion, LOC |
+| `review-design-pattern` | Structural choices and practical alternatives |
+| `review-error-handling` | Error paths, async safety, recovery |
+| `review-readability` | Naming, clarity, signatures, magic values |
+| `review-solid-principles` | Coupling, extensibility, dependency structure |
 
 ---
 
@@ -100,11 +88,11 @@ This skill embodies a specific set of values about how code review should work:
 
 ```
 pr-reviewer/
-├── SKILL.md                          # Skill entry point (Claude skill system)
+├── SKILL.md                          # Skill entry point (all platforms)
 ├── README.md
 ├── .gitignore
-└── agents/                           # Sub-agents (also used as OpenCode agents)
-    ├── review-pr.md                  # Orchestrator (OpenCode primary agent)
+└── agents/                           # Sub-agents (dispatched by orchestrator)
+    ├── review-pr.md                  # OpenCode orchestrator (invoked via @pr-reviewer)
     ├── review-code-quality.md        # Complexity, coupling, cohesion
     ├── review-design-pattern.md      # Structural choices
     ├── review-error-handling.md      # Error paths and resilience
@@ -112,17 +100,16 @@ pr-reviewer/
     └── review-solid-principles.md    # Coupling and extensibility
 ```
 
-**`SKILL.md`** is the entry point for the Claude skill system. It contains the
+**`SKILL.md`** is the entry point for all platforms. It contains the
 orchestration logic, tone contract, tier definitions, and pointers to the
 agent files.
 
-**`agents/review-pr.md`** is the equivalent entry point for OpenCode. It
-contains the same orchestration logic with OpenCode-specific frontmatter
-(`mode: primary`, `permission`, `tools`).
+**`agents/review-pr.md`** is the OpenCode orchestrator — it contains the same
+orchestration logic with OpenCode-specific frontmatter (`mode: primary`,
+`permission`, `tools`). OpenCode loads it via the `@pr-reviewer` mention.
 
-The five sub-agent files serve both platforms: Claude reads them as reference
-documents loaded during the skill run; OpenCode invokes them directly as
-`@review-*` agents.
+The five sub-agent files are read as reference documents by the orchestrator
+during the review run.
 
 ---
 
@@ -147,8 +134,7 @@ the criteria table in the relevant file.
 1. Create `agents/review-<name>.md` following the structure of any existing
    sub-agent (frontmatter, role, tone guide, tier definitions, checklist,
    unable-to-verify protocol, output template).
-2. Add a row to the dispatch table in both `SKILL.md` and
-   `agents/review-pr.md`.
+2. Add a row to the dispatch table in `SKILL.md`.
 3. Add a row to the Categorized Findings section of the summary template.
 
 ---
