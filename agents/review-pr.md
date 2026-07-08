@@ -166,7 +166,11 @@ Before finalizing, ask:
 
 Adjust tier and decide values accordingly.
 
-## 3.3 Prune
+## 3.3 Check scope
+
+All findings should reference the *changed* code, not pre-existing issues outside the diff.
+
+## 3.4 Prune
 
 If there are more than 5 comments worth posting, cut to the ones that matter
 most. The rest stay in the internal audit for the reviewer's reference. A
