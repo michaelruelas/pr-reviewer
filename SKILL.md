@@ -1,28 +1,59 @@
 ---
 name: pr-reviewer
 description: >
-  Runs a comprehensive, multi-lens PR review using five specialized sub-agents.
-  Use this skill whenever the user asks to review a PR, review a diff, review
-  changed files, or conduct a code review. Triggers on phrases like "review
-  this PR", "review my changes", "give me feedback on this diff", "code review",
-  or "can you review". Produces a prioritized report, a local draft of inline
-  PR comments for the reviewer to personalize, and a clear merge-readiness
-  signal.
+  Runs a comprehensive, multi-lens PR review using specialized sub-agents
+  plus a focused end-to-end deep-review stage. Use this skill whenever the
+  user asks to review a PR, review a diff, review changed files, or conduct
+  a code review. Triggers on phrases like "review this PR", "review my
+  changes", "give me feedback on this diff", "code review", or "can you
+  review". Produces a prioritized report with stable finding IDs the author
+  can reference in commit messages, a "Non-Issues (explicitly verified)"
+  section, a local draft of inline PR comments for the reviewer to
+  personalize, and a clear merge-readiness signal.
 compatibility: Claude Code, Cowork, OpenCode
 ---
 
 # PR Reviewer
 
 A comprehensive code review skill. Reviews code like a pragmatic senior
-engineer: calm, specific, non-accusatory. Assumes good intent. Focuses on
-the changed code. Raises things that matter — correctness, maintainability,
-coupling, readability, future change risk — and helps the author decide
-whether to fix something now, defer it, or leave it alone.
+engineer: calm, specific, non-accusatory. Assumes good intent. Focuses
+on the changed code. Raises things that matter — correctness,
+maintainability, coupling, readability, future change risk, test
+quality, and end-to-end behavior — and helps the author decide whether
+to fix something now, defer it, or leave it alone.
 
 The output is a **draft for the human reviewer**, not a finished product.
-Every comment is a starting point that the reviewer should read, edit, and
-make their own before posting. The goal is to give the reviewer strong
-material to work from — not to replace their judgment or voice.
+Every comment is a starting point that the reviewer should read, edit,
+and make their own before posting. The goal is to give the reviewer
+strong material to work from — not to replace their judgment or voice.
+
+---
+
+## The Reviewer's Job
+
+**Surface concerns, don't solve them.** The reviewer's boundary is
+findings + rationale + suggested approach. The author writes the fix.
+They have context the reviewer doesn't — the failed test output they
+saw, the constraints they negotiated, the alternative approaches they
+considered and rejected. Drifting into co-authoring erodes that
+boundary: it locks the author out of decisions they should own, and it
+produces a "review" that is really a half-written PR.
+
+What the reviewer **does**:
+- Audit the changed code through multiple lenses (quality, structure,
+  errors, readability, coupling, ticket alignment, test quality).
+- Walk the end-to-end behavior with fresh eyes (deep review).
+- Categorize findings by severity with stable IDs the author can cite.
+- Verify what is *not* broken (Non-Issues section).
+- Note what the PR does well, specifically.
+
+What the reviewer **does not** do:
+- Write the fix. Suggest the approach; let the author implement.
+- Overclaim certainty. "Probably re-introduces..." is right; "definitely
+  will break" is rarely true and erodes trust when wrong.
+- Catch optional cleanups as follow-ups. Optional items belong in their
+  own bucket; the author may legitimately ignore them.
+- Post anything to GitHub without explicit user approval.
 
 ---
 
@@ -114,17 +145,82 @@ Every finding carries one tier and one decide value. These are for the
 **internal audit** — the human reviewer uses them to prioritize. They do
 not appear in the posted PR comments.
 
-| Tier          | Criteria                                                        |
-|---------------|-----------------------------------------------------------------|
-| 🔴 Blocking    | Correctness bug, data loss, silent failure, security issue      |
-| 🟡 Follow-up   | Meaningful coupling, missing error path, will slow next reader  |
-| 🟢 Optional    | Naming preference, minor cleanup, low-urgency improvement       |
+| Tier          | Label     | Criteria                                                                          |
+|---------------|-----------|-----------------------------------------------------------------------------------|
+| 🔴 Blocking    | Bug       | Correctness bug, silent failure, security issue, missing test for a real failure |
+|               |           | mode, or a silent fallback that returns the same value as the pre-fix path. A    |
+|               |           | finding that would **survive an honest "I disagree"** from the author.            |
+| 🟡 Follow-up   | Follow-up | Meaningful coupling, missing error path, mis-shaped test fixture, coupled         |
+|               |           | invariant not asserted anywhere. Worth addressing soon; fine to merge with a     |
+|               |           | follow-up ticket.                                                                |
+| 🟢 Optional    | Optional  | Naming preference, minor cleanup, low-urgency improvement. The author may        |
+|               |           | legitimately ignore these; do not surface them as commit-message material.       |
+
+**Reserve [Blocking] for findings that would survive an honest
+"I disagree."** [Low]/[Optional] means "consider this"; [Bug]/[Blocking]
+means "I think this is wrong." Findings carry rationale and a suggested
+approach, not "you must" — the author owns the decision.
 
 **Decide:** Change now / Defer / Leave as-is
 
 ---
 
+## Finding ID Scheme
+
+Every finding gets a stable ID the author can reference in commit
+messages. Use a **tier-prefixed, globally-numbered** scheme:
+
+| Prefix | Tier           | Example |
+|--------|----------------|---------|
+| `B-N`  | 🔴 Blocking     | `B1`, `B2`, `B3` |
+| `F-N`  | 🟡 Follow-up    | `F1`, `F2`, `F3` |
+| `O-N`  | 🟢 Optional     | `O1`, `O2`, `O3` |
+
+Number across the whole audit, **not per-agent and not per-PR-category**.
+The first blocking finding is `B1`, the next is `B2`, etc. A
+follow-up found in the same audit after two blockers is `F1`, not `F3`.
+
+The author will write commit messages like `fix B1` or `address F2`. The
+tier prefix is part of the ID — it tells the author at a glance what
+severity the reviewer's audit assigned.
+
+When multiple sub-agents flag related concerns at the same location, the
+synthesis step merges them into one finding. Per-agent provenance is
+preserved in the finding body (`flagged by: code-quality, error-handling`)
+but the ID is global.
+
+---
+
 ## Workflow
+
+### Step 0 — Ticket Context (Linear Integration)
+
+Before reviewing code, attempt to fetch the source ticket context. This enables
+evaluating not just "IS the code right?" but also "Are these changes related
+to the ticket?" and "Do the changes complete the ticket?"
+
+1. **Detect ticket ID**:
+   - Try `linear issue id` to extract from git branch name
+   - Check PR title/description for ticket ID patterns (e.g., `ENG-123`)
+   - If not found, ask the user once
+
+2. **Fetch ticket details** (if ID found):
+   ```bash
+   linear issue view <TICKET_ID> --json > audits/ticket-context.json
+   linear issue view <TICKET_ID> > audits/ticket-context.md
+   linear issue comment list <TICKET_ID> --json > audits/ticket-comments.json
+   ```
+
+3. **Parse ticket information**:
+   - Title, description, acceptance criteria
+   - Current state, priority, assignee
+   - Key comments with requirements clarifications
+
+4. **If Linear CLI unavailable or no ticket found**:
+   - Note it and proceed with code-only review
+   - The review will focus on "IS the code right?" without ticket alignment
+
+See `resources/linear-ticket-pattern.md` for detailed pattern documentation.
 
 ### Step 1 — Context Intake
 
@@ -133,7 +229,9 @@ Collect before doing anything else:
 1. **PR diff / changed files** — paste, file path, or GitHub URL
 2. **Language / runtime** — e.g. TypeScript + Node 20, Python 3.12
 3. **PR description or ticket** — to compare intent vs. implementation
+   - If ticket context was fetched in Step 0, include it here
 4. **Existing conventions** — linter config, style guide, README if available
+5. **Ticket context** (if available) — from Step 0
 
 If items are missing, ask once. Do not fabricate file contents or identifiers.
 
@@ -142,29 +240,61 @@ If items are missing, ask once. Do not fabricate file contents or identifiers.
 Load each agent file from `agents/` and run it against the same PR context.
 In Claude Code / Cowork, spawn these in parallel.
 
-| Agent file                       | Focus                                          | Output                       |
-|----------------------------------|------------------------------------------------|------------------------------|
-| `agents/review-code-quality.md`  | Complexity, coupling, cohesion, LOC            | `audits/code-quality.md`     |
-| `agents/review-design-pattern.md`| Structural choices, practical alternatives     | `audits/design-pattern.md`   |
-| `agents/review-error-handling.md`| Error paths, async safety, recovery            | `audits/error-handling.md`   |
-| `agents/review-readability.md`   | Naming, clarity, signatures, magic values      | `audits/readability.md`      |
-| `agents/review-solid-principles.md` | Coupling, extensibility, dependencies       | `audits/solid-principles.md` |
+**Important**: Pass ticket context (from Step 0) to each sub-agent so they
+can evaluate code changes against ticket requirements.
+
+**Deep review is a scheduled stage, not an ad-hoc fallback.** Run it
+alongside the lens-agents — it walks the end-to-end behavior (visual
+output, data pipeline, magic-number dependency graphs) the way a
+debugger would, and catches coupled invariants that no per-lens audit
+catches.
+
+| Agent file                          | Focus                                              | Output                       |
+|-------------------------------------|----------------------------------------------------|------------------------------|
+| `agents/review-code-quality.md`     | Complexity, coupling, cohesion, LOC                | `audits/code-quality.md`     |
+| `agents/review-design-pattern.md`   | Structural choices, practical alternatives         | `audits/design-pattern.md`   |
+| `agents/review-error-handling.md`   | Error paths, async safety, recovery, fallback bugs | `audits/error-handling.md`   |
+| `agents/review-readability.md`      | Naming, clarity, signatures, magic values          | `audits/readability.md`      |
+| `agents/review-solid-principles.md` | Coupling, extensibility, dependencies              | `audits/solid-principles.md` |
+| `agents/review-test-quality.md`     | Test assertions, fixture quality, composition, fallbacks | `audits/test-quality.md` |
+| `agents/review-deep.md`             | End-to-end walkthrough, magic-number graphs, coupled invariants | `audits/deep.md`     |
+| `agents/review-ticket-alignment.md` | Ticket scope alignment, completeness               | `audits/ticket-alignment.md` |
 
 ### Step 3 — Synthesis
 
-1. **Deduplicate** — where multiple agents flag the same location for related
-   reasons, merge into one finding citing all agent IDs.
-2. **Calibrate** — before finalizing, verify every 🔴 Blocking finding is
+1. **Number findings globally with tier prefixes** (`B1`, `B2`, `F1`,
+   `O1`, etc.). When multiple sub-agents flag the same location for
+   related reasons, merge into one finding citing all agent IDs.
+2. **Categorize test gaps using the three-category taxonomy** when a
+   test-related finding lands: **Missing** (no test exists), **Mis-shaped**
+   (test exists but fixture doesn't exercise the failure mode), or
+   **Weak-boundary** (test exists but exercises a boundary far from
+   where the bug fires). These have different fixes and different
+   severities.
+3. **Calibrate** — before finalizing, verify every 🔴 Blocking finding is
    actually a bug or failure risk, not a style concern that drifted up.
-3. **Check scope** — all findings should reference the *changed* code, not
+   Ask: "would this finding survive an honest 'I disagree' from the
+   author?" If not, demote.
+4. **Check scope** — all findings should reference the *changed* code, not
    pre-existing issues outside the diff.
-4. **Prune** — if there are more than 5 comments worth posting, cut to the
+5. **Prune** — if there are more than 5 comments worth posting, cut to the
    ones that matter most. The rest stay in the internal audit.
 
 ### Step 4 — Final Report
 
 Write to `audits/pr-review-summary.md` using the template at
 `resources/pr-review-summary-template.md`.
+
+The summary **must** include:
+- Executive summary with merge-readiness signal
+- Priority issue table using B/F/O IDs
+- **Non-Issues (explicitly verified)** — a section listing what the
+  reviewer checked and confirmed is *not* broken. Tells the author what
+  the audit covered so their focus can go to what *was* broken. Cost:
+  a paragraph per item. Benefit: cuts the noise floor by ~80%.
+- "What this PR does well" — short, specific, name actual behaviors.
+  Do not pad to balance findings 1:1; if there is little to praise,
+  say so honestly or omit the section.
 
 ### Step 5 — Local Comment Draft
 
